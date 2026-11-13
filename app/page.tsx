@@ -2437,7 +2437,9 @@ export default function Home() {
                 <div className="space-y-3 max-h-96 overflow-y-auto">
 
                   {sessionItems.map(
-                    (item, index) => (
+                    (item, index) => ({ item, index })
+                  ).reverse().map(
+                    ({ item, index }) => (
 
                       <div
                         key={index}
