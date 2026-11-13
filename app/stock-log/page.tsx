@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { supabase } from '../../lib/supabase'
 import { displayMrp } from '../../lib/mrp'
+import { useViewer } from '../../components/ViewerContext'
 import * as XLSX from 'xlsx'
 import { saveAs } from 'file-saver'
 
@@ -28,6 +29,22 @@ export default function StockLogPage() {
   const [saving, setSaving] = useState(false)
   const [deletingTxnId, setDeletingTxnId] = useState<any>(null)
   const [expandedLotGroups, setExpandedLotGroups] = useState<Record<string, boolean>>({})
+
+  const isViewer = useViewer()
+  const [addingToLot, setAddingToLot] = useState<any>(null)
+  const [addMode, setAddMode] = useState<'existing' | 'new'>('existing')
+  const [addSearch, setAddSearch] = useState('')
+  const [addSelected, setAddSelected] = useState<any>(null)
+  const [addBarcode, setAddBarcode] = useState('')
+  const [addName, setAddName] = useState('')
+  const [addCategory, setAddCategory] = useState('')
+  const [addBrand, setAddBrand] = useState('')
+  const [addShade, setAddShade] = useState('')
+  const [addWeight, setAddWeight] = useState('')
+  const [addMrp, setAddMrp] = useState('')
+  const [addCost, setAddCost] = useState('')
+  const [addQty, setAddQty] = useState('')
+  const [addSaving, setAddSaving] = useState(false)
 
   async function loadData() {
 
@@ -145,6 +162,211 @@ export default function StockLogPage() {
     return products.find((p) => p.id === id)
   }
 
+  function stockPillClass(stock: number) {
+
+    if (stock <= 0) return 'bg-red-100 text-red-700'
+    if (stock <= 5) return 'bg-amber-100 text-amber-700'
+
+    return 'bg-emerald-100 text-emerald-700'
+
+  }
+
+  function resetAddForm() {
+
+    setAddSearch('')
+    setAddSelected(null)
+    setAddBarcode('')
+    setAddName('')
+    setAddCategory('')
+    setAddBrand('')
+    setAddShade('')
+    setAddWeight('')
+    setAddMrp('')
+    setAddCost('')
+    setAddQty('')
+
+  }
+
+  function openAddProduct(lot: any) {
+
+    setAddMode('existing')
+    resetAddForm()
+    setAddingToLot(lot)
+
+  }
+
+  function pickAddProduct(p: any) {
+
+    setAddSelected(p)
+    setAddSearch(p.product_name || '')
+    setAddCost(String(p.cost_price ?? ''))
+
+  }
+
+  const addMatches = (() => {
+
+    const q = addSearch.trim().toLowerCase()
+
+    if (!q) return []
+
+    return products
+      .filter((p) =>
+        [p.product_name, p.barcode, p.brand, p.shade, p.category]
+          .some((v) => String(v || '').toLowerCase().includes(q))
+      )
+      .slice(0, 30)
+
+  })()
+
+  async function saveAddProduct() {
+
+    if (!addingToLot || addSaving) return
+
+    const qty = Number(addQty)
+    const cost = Number(addCost) || 0
+
+    if (!qty || qty <= 0) {
+
+      alert('Enter a quantity greater than 0')
+      return
+
+    }
+
+    if (addMode === 'existing' && !addSelected) {
+
+      alert('Select a product first')
+      return
+
+    }
+
+    if (addMode === 'new' && !addName.trim()) {
+
+      alert('Enter a product name')
+      return
+
+    }
+
+    setAddSaving(true)
+
+    try {
+
+      const {
+        data: { user },
+      } = await supabase.auth.getUser()
+
+      let product: any = addSelected
+
+      if (addMode === 'new') {
+
+        const { data: inserted, error: insertError } = await supabase
+          .from('products')
+          .insert([
+            {
+              barcode: addBarcode.trim() || null,
+              product_name: addName.trim(),
+              category: addCategory,
+              brand: addBrand,
+              shade: addShade,
+              weight: addWeight,
+              mrp: addMrp ? Number(addMrp) : null,
+              cost_price: cost,
+              current_stock: 0,
+            },
+          ])
+          .select()
+          .single()
+
+        if (insertError || !inserted) {
+
+          alert(insertError?.message || 'Failed to create product')
+          return
+
+        }
+
+        product = inserted
+
+      }
+
+      const { data: latest, error: readError } = await supabase
+        .from('products')
+        .select('current_stock')
+        .eq('id', product.id)
+        .single()
+
+      if (readError || !latest) {
+
+        alert(readError?.message || 'Failed to read current stock')
+        return
+
+      }
+
+      const newStock = Number(latest.current_stock || 0) + qty
+
+      const { error: updateError } = await supabase
+        .from('products')
+        .update({ current_stock: newStock, cost_price: cost })
+        .eq('id', product.id)
+
+      if (updateError) {
+
+        alert(`Failed to update stock: ${updateError.message}`)
+        return
+
+      }
+
+      let lotId = addingToLot.items[0]?.lot_id
+
+      if (!lotId) {
+
+        lotId = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+
+        await supabase
+          .from('stock_transactions')
+          .update({ lot_id: lotId })
+          .in('id', addingToLot.items.map((t: any) => t.id))
+
+      }
+
+      const { error: txnError } = await supabase
+        .from('stock_transactions')
+        .insert([
+          {
+            product_id: product.id,
+            user_email: user?.email || '',
+            transaction_type: 'ADD',
+            quantity: qty,
+            cost_price: cost,
+            seller: addingToLot.seller,
+            stock_date: addingToLot.stockDate,
+            lot_id: lotId,
+            final_stock: newStock,
+            product_name: product.product_name,
+            category: product.category,
+            brand: product.brand,
+            shade: product.shade,
+            weight: product.weight || null,
+            mrp: product.mrp ?? null,
+          },
+        ])
+
+      if (txnError) {
+
+        alert(`Stock was updated but the log entry failed: ${txnError.message}`)
+
+      }
+
+      setAddingToLot(null)
+
+      await loadData()
+
+    } finally {
+
+      setAddSaving(false)
+
+    }
+
+  }
+
   // Stock Log is a historical record: everything shown for a logged entry (name,
   // category, brand, shade, weight, MRP) is a frozen snapshot taken when it was
   // logged. It only falls back to the live product for older rows saved before
@@ -223,7 +445,25 @@ export default function StockLogPage() {
 
       }, 0)
 
-      return { ...g, totalStock, totalValue }
+      const productIds = new Set<any>(g.items.map((txn: any) => txn.product_id))
+
+      products.forEach((p) => {
+
+        const liveKey = productGroupKey({
+          productName: p.product_name,
+          brand: p.brand,
+          category: p.category,
+        })
+
+        if (liveKey === g.key) productIds.add(p.id)
+
+      })
+
+      const inventoryStock = products
+        .filter((p) => productIds.has(p.id))
+        .reduce((s: number, p: any) => s + Number(p.current_stock || 0), 0)
+
+      return { ...g, totalStock, totalValue, inventoryStock }
 
     })
 
@@ -325,6 +565,8 @@ export default function StockLogPage() {
           disc !== null ? Number(disc.toFixed(1)) : '',
 
         'Qty Added': txn.quantity,
+
+        'In Stock': productFor(txn.product_id)?.current_stock ?? '',
 
         Total:
           (txn.cost_price || 0) * (txn.quantity || 0),
@@ -607,6 +849,19 @@ export default function StockLogPage() {
 
                       </div>
 
+                      {!isViewer && (
+
+                        <button
+                          onClick={() => openAddProduct(lot)}
+                          className="bg-white border border-indigo-200 text-indigo-600 hover:bg-indigo-50 transition-colors px-4 py-2 rounded-xl font-bold text-sm flex-shrink-0"
+                        >
+
+                          + Add Product
+
+                        </button>
+
+                      )}
+
                       <button
                         onClick={() => exportLot(lot)}
                         className="bg-gradient-to-r from-emerald-500 to-green-600 hover:from-emerald-600 hover:to-green-700 transition-all text-white px-4 py-2 rounded-xl font-bold text-sm flex-shrink-0 shadow-md shadow-green-200"
@@ -691,6 +946,13 @@ export default function StockLogPage() {
 
                             </div>
 
+                            <div className="text-right hidden sm:block flex-shrink-0">
+
+                              <p className="text-xs text-zinc-500">In Inventory</p>
+                              <p className={`font-bold tabular-nums ${Number(group.inventoryStock || 0) <= 0 ? 'text-red-600' : 'text-zinc-800'}`}>{group.inventoryStock}</p>
+
+                            </div>
+
                             <div className="text-right hidden sm:block min-w-[110px] flex-shrink-0">
 
                               <p className="text-xs text-zinc-500">Total Value</p>
@@ -762,6 +1024,12 @@ export default function StockLogPage() {
                                     <th className="py-2.5 pr-4 text-xs font-semibold text-indigo-900/70 uppercase tracking-wide text-right">
 
                                       Qty Added
+
+                                    </th>
+
+                                    <th className="py-2.5 pr-4 text-xs font-semibold text-indigo-900/70 uppercase tracking-wide text-right">
+
+                                      In Stock
 
                                     </th>
 
@@ -866,6 +1134,26 @@ export default function StockLogPage() {
                                             {txn.quantity}
 
                                           </span>
+
+                                        </td>
+
+                                        <td className="py-3 pr-4 text-right tabular-nums">
+
+                                          {productFor(txn.product_id) ? (
+
+                                            <span
+                                              className={`inline-flex items-center justify-center min-w-[2.5rem] px-2.5 py-1 rounded-full text-xs font-bold ${stockPillClass(Number(productFor(txn.product_id).current_stock ?? 0))}`}
+                                            >
+
+                                              {productFor(txn.product_id).current_stock ?? 0}
+
+                                            </span>
+
+                                          ) : (
+
+                                            <span className="text-zinc-400">—</span>
+
+                                          )}
 
                                         </td>
 
@@ -1134,6 +1422,312 @@ export default function StockLogPage() {
               <button
                 onClick={() => setEditingTxn(null)}
                 disabled={saving}
+                className="flex-1 bg-gray-300 py-4 rounded-2xl font-bold"
+              >
+
+                Cancel
+
+              </button>
+
+            </div>
+
+          </div>
+
+        </div>
+
+      )}
+
+      {addingToLot && (
+
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
+
+          <div className="bg-white rounded-[32px] shadow-2xl border border-zinc-200 w-full max-w-lg max-h-[90vh] flex flex-col">
+
+            <div className="px-6 sm:px-8 pt-6 sm:pt-8 pb-4 flex-shrink-0">
+
+              <h2 className="text-2xl sm:text-3xl font-bold">Add Product</h2>
+
+              <p className="text-sm text-zinc-500 mt-1">
+                To {addingToLot.seller || 'Unknown seller'} · {addingToLot.stockDate || (addingToLot.createdAt ? addingToLot.createdAt.slice(0, 10) : '')}
+              </p>
+
+              <p className="text-xs text-indigo-600 mt-1">
+                This also adds the quantity to main inventory stock.
+              </p>
+
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 px-6 sm:px-8 overflow-y-auto">
+
+              <div className="sm:col-span-2 flex gap-1 bg-zinc-100 p-1 rounded-xl">
+
+                {([
+                  ['existing', 'Existing product'],
+                  ['new', 'New product'],
+                ] as const).map(([key, label]) => (
+
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => {
+                      setAddMode(key)
+                      resetAddForm()
+                    }}
+                    className={`flex-1 py-2 rounded-lg text-sm font-semibold transition-colors ${addMode === key ? 'bg-white text-indigo-600 shadow-sm' : 'text-zinc-500'}`}
+                  >
+
+                    {label}
+
+                  </button>
+
+                ))}
+
+              </div>
+
+              {addMode === 'existing' && (
+
+                <div className="sm:col-span-2">
+
+                  <label className="text-xs font-medium text-zinc-500 mb-1.5 block">Search product</label>
+
+                  <input
+                    type="text"
+                    value={addSearch}
+                    onChange={(e) => {
+                      setAddSearch(e.target.value)
+                      setAddSelected(null)
+                    }}
+                    placeholder="Name, barcode, brand or shade"
+                    className="w-full border-2 rounded-2xl px-4 py-4"
+                  />
+
+                  {addSelected ? (
+
+                    <div className="mt-2 flex items-center justify-between gap-3 bg-indigo-50 border border-indigo-200 rounded-xl px-4 py-3">
+
+                      <div className="min-w-0">
+
+                        <p className="font-semibold text-zinc-900 truncate">{addSelected.product_name}</p>
+
+                        <p className="text-xs text-zinc-500 truncate">
+                          {[addSelected.brand, addSelected.shade, addSelected.weight].filter(Boolean).join(' · ')}
+                          {' · '}In stock: {addSelected.current_stock ?? 0}
+                        </p>
+
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAddSelected(null)
+                          setAddSearch('')
+                        }}
+                        className="text-xs font-semibold text-indigo-600"
+                      >
+
+                        Change
+
+                      </button>
+
+                    </div>
+
+                  ) : (
+
+                    addSearch.trim() !== '' && (
+
+                      <div className="mt-2 border border-zinc-200 rounded-xl max-h-52 overflow-y-auto divide-y divide-zinc-100">
+
+                        {addMatches.length === 0 ? (
+
+                          <p className="px-4 py-3 text-sm text-zinc-400">No matching product</p>
+
+                        ) : (
+
+                          addMatches.map((p: any) => (
+
+                            <button
+                              key={p.id}
+                              type="button"
+                              onClick={() => pickAddProduct(p)}
+                              className="w-full text-left px-4 py-2.5 hover:bg-indigo-50"
+                            >
+
+                              <p className="text-sm font-semibold text-zinc-900 truncate">{p.product_name}</p>
+
+                              <p className="text-xs text-zinc-500 truncate">
+                                {[p.brand, p.shade, p.weight].filter(Boolean).join(' · ')}
+                                {' · '}In stock: {p.current_stock ?? 0}
+                              </p>
+
+                            </button>
+
+                          ))
+
+                        )}
+
+                      </div>
+
+                    )
+
+                  )}
+
+                </div>
+
+              )}
+
+              {addMode === 'new' && (
+
+                <>
+
+                  <div className="sm:col-span-2">
+
+                    <label className="text-xs font-medium text-zinc-500 mb-1.5 block">Barcode</label>
+
+                    <input
+                      type="text"
+                      value={addBarcode}
+                      onChange={(e) => setAddBarcode(e.target.value)}
+                      placeholder="Barcode"
+                      className="w-full border-2 rounded-2xl px-4 py-4"
+                    />
+
+                  </div>
+
+                  <div className="sm:col-span-2">
+
+                    <label className="text-xs font-medium text-zinc-500 mb-1.5 block">Product Name</label>
+
+                    <input
+                      type="text"
+                      value={addName}
+                      onChange={(e) => setAddName(e.target.value)}
+                      placeholder="Product Name"
+                      className="w-full border-2 rounded-2xl px-4 py-4"
+                    />
+
+                  </div>
+
+                  <div>
+
+                    <label className="text-xs font-medium text-zinc-500 mb-1.5 block">Category</label>
+
+                    <input
+                      type="text"
+                      list="categories"
+                      value={addCategory}
+                      onChange={(e) => setAddCategory(e.target.value)}
+                      placeholder="Category"
+                      className="w-full border-2 rounded-2xl px-4 py-4"
+                    />
+
+                  </div>
+
+                  <div>
+
+                    <label className="text-xs font-medium text-zinc-500 mb-1.5 block">Brand</label>
+
+                    <input
+                      type="text"
+                      list="brands"
+                      value={addBrand}
+                      onChange={(e) => setAddBrand(e.target.value)}
+                      placeholder="Brand"
+                      className="w-full border-2 rounded-2xl px-4 py-4"
+                    />
+
+                  </div>
+
+                  <div>
+
+                    <label className="text-xs font-medium text-zinc-500 mb-1.5 block">Shade</label>
+
+                    <input
+                      type="text"
+                      value={addShade}
+                      onChange={(e) => setAddShade(e.target.value)}
+                      placeholder="Shade"
+                      className="w-full border-2 rounded-2xl px-4 py-4"
+                    />
+
+                  </div>
+
+                  <div>
+
+                    <label className="text-xs font-medium text-zinc-500 mb-1.5 block">Weight</label>
+
+                    <input
+                      type="text"
+                      value={addWeight}
+                      onChange={(e) => setAddWeight(e.target.value)}
+                      placeholder="Weight"
+                      className="w-full border-2 rounded-2xl px-4 py-4"
+                    />
+
+                  </div>
+
+                  <div>
+
+                    <label className="text-xs font-medium text-zinc-500 mb-1.5 block">MRP</label>
+
+                    <input
+                      type="number"
+                      value={addMrp}
+                      onChange={(e) => setAddMrp(e.target.value)}
+                      placeholder="MRP"
+                      className="w-full border-2 rounded-2xl px-4 py-4"
+                    />
+
+                  </div>
+
+                </>
+
+              )}
+
+              <div>
+
+                <label className="text-xs font-medium text-zinc-500 mb-1.5 block">Cost</label>
+
+                <input
+                  type="number"
+                  value={addCost}
+                  onChange={(e) => setAddCost(e.target.value)}
+                  placeholder="Cost"
+                  className="w-full border-2 rounded-2xl px-4 py-4"
+                />
+
+              </div>
+
+              <div className="pb-6 sm:pb-8">
+
+                <label className="text-xs font-medium text-zinc-500 mb-1.5 block">Qty Added</label>
+
+                <input
+                  type="number"
+                  value={addQty}
+                  onChange={(e) => setAddQty(e.target.value)}
+                  placeholder="Qty Added"
+                  className="w-full border-2 rounded-2xl px-4 py-4"
+                />
+
+              </div>
+
+            </div>
+
+            <div className="flex gap-4 px-6 sm:px-8 py-5 border-t border-zinc-200 flex-shrink-0">
+
+              <button
+                onClick={saveAddProduct}
+                disabled={addSaving}
+                className="flex-1 bg-zinc-900 hover:bg-zinc-800 transition-all text-white py-4 rounded-2xl font-bold disabled:opacity-50"
+              >
+
+                {addSaving ? 'Adding...' : 'Add to Lot'}
+
+              </button>
+
+              <button
+                onClick={() => setAddingToLot(null)}
+                disabled={addSaving}
                 className="flex-1 bg-gray-300 py-4 rounded-2xl font-bold"
               >
 
