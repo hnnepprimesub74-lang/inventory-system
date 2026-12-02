@@ -45,11 +45,13 @@ export default function DailySalesPage() {
     const { data: productsData } =
       await supabase.from('products').select('*')
 
-    // Supabase returns at most 1000 rows per request, so page through all sales.
+    // The server caps rows per request, so keep fetching until a page comes back
+    // empty. Advance by the rows actually returned: the cap may be below pageSize.
     const pageSize = 1000
     const txnData: any[] = []
+    let from = 0
 
-    for (let from = 0; ; from += pageSize) {
+    while (true) {
 
       const { data, error } =
         await supabase
@@ -60,11 +62,11 @@ export default function DailySalesPage() {
           .order('id', { ascending: false })
           .range(from, from + pageSize - 1)
 
-      if (error || !data) break
+      if (error || !data || data.length === 0) break
 
       txnData.push(...data)
 
-      if (data.length < pageSize) break
+      from += data.length
 
     }
 
