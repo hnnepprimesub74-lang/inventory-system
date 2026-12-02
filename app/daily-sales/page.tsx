@@ -15,7 +15,8 @@ export default function DailySalesPage() {
   const [products, setProducts] = useState<any[]>([])
   const [salesTxns, setSalesTxns] = useState<any[]>([])
   const [loading, setLoading] = useState(true)
-  const [filterDate, setFilterDate] = useState('')
+  const [filterFrom, setFilterFrom] = useState('')
+  const [filterTo, setFilterTo] = useState('')
 
   useEffect(() => {
 
@@ -135,9 +136,43 @@ export default function DailySalesPage() {
 
   dateGroups.sort((a, b) => b.date.localeCompare(a.date))
 
-  const filteredGroups = filterDate
-    ? dateGroups.filter((g) => g.date === filterDate)
+  const rangeActive = !!(filterFrom || filterTo)
+
+  // Tolerate From being later than To by treating them as the two ends of the range.
+  const rangeLow = filterFrom && filterTo && filterFrom > filterTo ? filterTo : filterFrom
+  const rangeHigh = filterFrom && filterTo && filterFrom > filterTo ? filterFrom : filterTo
+
+  const filteredGroups = rangeActive
+    ? dateGroups.filter(
+      (g) =>
+        g.date !== 'Unknown' &&
+        (!rangeLow || g.date >= rangeLow) &&
+        (!rangeHigh || g.date <= rangeHigh)
+    )
     : dateGroups
+
+  const rangeQty = filteredGroups.reduce((s, g) => s + g.totalQty, 0)
+  const rangeCp = filteredGroups.reduce((s, g) => s + g.totalCp, 0)
+
+  function shortDate(date: string) {
+
+    const d = new Date(`${date}T00:00:00`)
+
+    if (Number.isNaN(d.getTime())) return date
+
+    return d.toLocaleDateString('en-US', { day: 'numeric', month: 'short' })
+
+  }
+
+  const rangeText = !rangeActive
+    ? ''
+    : rangeLow && rangeHigh
+      ? rangeLow === rangeHigh
+        ? shortDate(rangeLow)
+        : `${shortDate(rangeLow)} – ${shortDate(rangeHigh)}`
+      : rangeLow
+        ? `From ${shortDate(rangeLow)}`
+        : `Up to ${shortDate(rangeHigh)}`
 
   function formatValue(d: Date) {
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
@@ -205,7 +240,18 @@ export default function DailySalesPage() {
 
     }
 
-    downloadWorkbook(rows, filterDate ? `daily-sales-${filterDate}.xlsx` : 'daily-sales-all.xlsx')
+    const rangeName =
+      rangeLow && rangeHigh
+        ? rangeLow === rangeHigh
+          ? rangeLow
+          : `${rangeLow}_to_${rangeHigh}`
+        : rangeLow
+          ? `from-${rangeLow}`
+          : rangeHigh
+            ? `until-${rangeHigh}`
+            : 'all'
+
+    downloadWorkbook(rows, `daily-sales-${rangeName}.xlsx`)
 
   }
 
@@ -299,9 +345,12 @@ export default function DailySalesPage() {
             <div className="flex flex-wrap items-center gap-1 bg-white border border-zinc-200 rounded-xl p-1">
 
               <button
-                onClick={() => setFilterDate('')}
+                onClick={() => {
+                  setFilterFrom('')
+                  setFilterTo('')
+                }}
                 className={
-                  !filterDate
+                  !rangeActive
                     ? 'px-3.5 py-2 rounded-lg text-sm font-semibold bg-indigo-600 text-white shadow-sm'
                     : 'px-3.5 py-2 rounded-lg text-sm font-medium text-zinc-500 hover:bg-zinc-50'
                 }
@@ -310,9 +359,12 @@ export default function DailySalesPage() {
               </button>
 
               <button
-                onClick={() => setFilterDate(todayValue)}
+                onClick={() => {
+                  setFilterFrom(todayValue)
+                  setFilterTo(todayValue)
+                }}
                 className={
-                  filterDate === todayValue
+                  filterFrom === todayValue && filterTo === todayValue
                     ? 'px-3.5 py-2 rounded-lg text-sm font-semibold bg-indigo-600 text-white shadow-sm'
                     : 'px-3.5 py-2 rounded-lg text-sm font-medium text-zinc-500 hover:bg-zinc-50'
                 }
@@ -321,9 +373,12 @@ export default function DailySalesPage() {
               </button>
 
               <button
-                onClick={() => setFilterDate(yesterdayValue)}
+                onClick={() => {
+                  setFilterFrom(yesterdayValue)
+                  setFilterTo(yesterdayValue)
+                }}
                 className={
-                  filterDate === yesterdayValue
+                  filterFrom === yesterdayValue && filterTo === yesterdayValue
                     ? 'px-3.5 py-2 rounded-lg text-sm font-semibold bg-indigo-600 text-white shadow-sm'
                     : 'px-3.5 py-2 rounded-lg text-sm font-medium text-zinc-500 hover:bg-zinc-50'
                 }
@@ -333,12 +388,23 @@ export default function DailySalesPage() {
 
             </div>
 
-            <DatePicker value={filterDate} onChange={setFilterDate} placeholder="Pick a date" />
+            <div className="flex flex-wrap items-center gap-2">
 
-            {filterDate && (
+              <DatePicker value={filterFrom} onChange={setFilterFrom} placeholder="From date" />
+
+              <span className="text-xs font-semibold uppercase tracking-wide text-zinc-400">to</span>
+
+              <DatePicker value={filterTo} onChange={setFilterTo} placeholder="To date" />
+
+            </div>
+
+            {rangeActive && (
 
               <button
-                onClick={() => setFilterDate('')}
+                onClick={() => {
+                  setFilterFrom('')
+                  setFilterTo('')
+                }}
                 className="flex items-center gap-1.5 bg-white border border-zinc-300 text-zinc-500 px-3.5 py-2.5 rounded-xl text-sm font-semibold hover:bg-red-50 hover:border-red-200 hover:text-red-600 transition-colors"
               >
 
@@ -360,16 +426,16 @@ export default function DailySalesPage() {
 
           <div className="relative overflow-hidden bg-gradient-to-br from-indigo-600 to-indigo-700 rounded-2xl shadow-sm px-6 py-5 text-white">
 
-            <p className="text-sm text-indigo-100">Units Sold Today</p>
-            <h2 className="text-4xl font-bold tracking-tight mt-1 tabular-nums">{(todayGroup?.totalQty || 0).toLocaleString('en-IN')}</h2>
+            <p className="text-sm text-indigo-100">{rangeActive ? `Units Sold (${rangeText})` : 'Units Sold Today'}</p>
+            <h2 className="text-4xl font-bold tracking-tight mt-1 tabular-nums">{(rangeActive ? rangeQty : (todayGroup?.totalQty || 0)).toLocaleString('en-IN')}</h2>
 
           </div>
 
           <div className="bg-white rounded-2xl shadow-sm border border-zinc-200 px-6 py-5">
 
-            <p className="text-sm text-zinc-500">Total CP Today</p>
+            <p className="text-sm text-zinc-500">{rangeActive ? `Total CP (${rangeText})` : 'Total CP Today'}</p>
             <h2 className="text-2xl font-bold tracking-tight mt-1 text-emerald-600 tabular-nums">
-              Rs. {(todayGroup?.totalCp || 0).toLocaleString('en-IN')}
+              Rs. {(rangeActive ? rangeCp : (todayGroup?.totalCp || 0)).toLocaleString('en-IN')}
             </h2>
 
           </div>
