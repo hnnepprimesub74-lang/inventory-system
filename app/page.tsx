@@ -83,6 +83,25 @@ export default function Home() {
   const [expandedGroups, setExpandedGroups] =
     useState<Record<string, boolean>>({})
 
+  // ---- Sales sources (Website, Daraz, ...) and which products are listed on each ----
+  const [salesSources, setSalesSources] =
+    useState<any[]>([])
+
+  const [listings, setListings] =
+    useState<Set<string>>(new Set())
+
+  const [listingFilter, setListingFilter] =
+    useState('')
+
+  const [showSalesSourcesModal, setShowSalesSourcesModal] =
+    useState(false)
+
+  const [newSalesSourceName, setNewSalesSourceName] =
+    useState('')
+
+  const [savingSalesSource, setSavingSalesSource] =
+    useState(false)
+
   const [editingProduct,
     setEditingProduct] =
     useState<any>(null)
@@ -241,11 +260,191 @@ export default function Home() {
 
       await fetchStockInHistory()
 
+      await fetchSalesSources()
+
     }
 
     loadData()
 
   }, [])
+
+  async function fetchSalesSources() {
+
+    const { data: sourcesData } =
+      await supabase
+        .from('sales_sources')
+        .select('*')
+        .order('name')
+
+    const { data: listingData } =
+      await supabase
+        .from('product_sales_sources')
+        .select('product_id, source_id')
+
+    setSalesSources(sourcesData || [])
+
+    setListings(
+      new Set(
+        (listingData || []).map(
+          (l: any) => `${l.product_id}:${l.source_id}`
+        )
+      )
+    )
+
+  }
+
+  async function addSalesSource() {
+
+    const name = newSalesSourceName.trim()
+
+    if (!name) {
+
+      alert('Enter a sales source name')
+
+      return
+
+    }
+
+    if (
+      salesSources.some(
+        (s) => s.name.toLowerCase() === name.toLowerCase()
+      )
+    ) {
+
+      alert('That sales source already exists')
+
+      return
+
+    }
+
+    setSavingSalesSource(true)
+
+    const { error } =
+      await supabase
+        .from('sales_sources')
+        .insert({ name })
+
+    setSavingSalesSource(false)
+
+    if (error) {
+
+      alert('Failed to add sales source: ' + error.message)
+
+      return
+
+    }
+
+    setNewSalesSourceName('')
+
+    await fetchSalesSources()
+
+  }
+
+  async function deleteSalesSource(source: any) {
+
+    const confirmed = window.confirm(
+      `Delete "${source.name}"? All listed/not-listed ticks for it will be removed too.`
+    )
+
+    if (!confirmed) return
+
+    const { error } =
+      await supabase
+        .from('sales_sources')
+        .delete()
+        .eq('id', source.id)
+
+    if (error) {
+
+      alert('Failed to delete sales source: ' + error.message)
+
+      return
+
+    }
+
+    if (listingFilter.endsWith(`:${source.id}`)) {
+
+      setListingFilter('')
+
+    }
+
+    await fetchSalesSources()
+
+  }
+
+  async function toggleListing(productId: string, sourceId: string) {
+
+    const key = `${productId}:${sourceId}`
+    const wasListed = listings.has(key)
+
+    setListings((prev) => {
+
+      const next = new Set(prev)
+
+      if (wasListed) next.delete(key)
+      else next.add(key)
+
+      return next
+
+    })
+
+    const { error } = wasListed
+      ? await supabase
+        .from('product_sales_sources')
+        .delete()
+        .eq('product_id', productId)
+        .eq('source_id', sourceId)
+      : await supabase
+        .from('product_sales_sources')
+        .insert({ product_id: productId, source_id: sourceId })
+
+    if (error) {
+
+      setListings((prev) => {
+
+        const next = new Set(prev)
+
+        if (wasListed) next.add(key)
+        else next.delete(key)
+
+        return next
+
+      })
+
+      alert('Failed to update listing: ' + error.message)
+
+    }
+
+  }
+
+  async function toggleGroupListing(group: any, sourceId: string) {
+
+    const ids: string[] = group.variants.map((v: any) => v.id)
+
+    const allListed = ids.every((id) => listings.has(`${id}:${sourceId}`))
+
+    const { error } = allListed
+      ? await supabase
+        .from('product_sales_sources')
+        .delete()
+        .in('product_id', ids)
+        .eq('source_id', sourceId)
+      : await supabase
+        .from('product_sales_sources')
+        .upsert(
+          ids.map((id) => ({ product_id: id, source_id: sourceId })),
+          { onConflict: 'product_id,source_id' }
+        )
+
+    if (error) {
+
+      alert('Failed to update listings: ' + error.message)
+
+    }
+
+    await fetchSalesSources()
+
+  }
 
   useEffect(() => {
 
@@ -1328,10 +1527,23 @@ export default function Home() {
             product.brand ===
             selectedBrand
 
+          let matchesListing = true
+
+          if (listingFilter) {
+
+            const [listingMode, listingSourceId] = listingFilter.split(':')
+
+            const isListed = listings.has(`${product.id}:${listingSourceId}`)
+
+            matchesListing = listingMode === 'listed' ? isListed : !isListed
+
+          }
+
           return (
             matchesSearch &&
             matchesCategory &&
-            matchesBrand
+            matchesBrand &&
+            matchesListing
           )
 
         }
@@ -2636,9 +2848,37 @@ export default function Home() {
 
             </div>
 
+            <div className="flex items-center gap-2 self-start lg:self-auto">
+
+            {!isViewer && (
+
+              <button
+                onClick={() => setShowSalesSourcesModal(true)}
+                className="inline-flex items-center gap-1.5 border border-zinc-300 text-zinc-600 hover:bg-zinc-50 hover:border-zinc-400 transition-colors px-3 py-1.5 rounded-lg text-xs font-medium"
+              >
+
+                <svg
+                  xmlns="http://www.w3.org/2000/svg"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  className="w-3.5 h-3.5"
+                >
+
+                  <path d="M4 7h16M4 12h16M4 17h10" strokeLinecap="round" />
+
+                </svg>
+
+                Sales Sources
+
+              </button>
+
+            )}
+
             <button
               onClick={exportToExcel}
-              className="inline-flex items-center gap-1.5 border border-zinc-300 text-zinc-600 hover:bg-zinc-50 hover:border-zinc-400 transition-colors px-3 py-1.5 rounded-lg text-xs font-medium self-start lg:self-auto"
+              className="inline-flex items-center gap-1.5 border border-zinc-300 text-zinc-600 hover:bg-zinc-50 hover:border-zinc-400 transition-colors px-3 py-1.5 rounded-lg text-xs font-medium"
             >
 
               <svg
@@ -2659,6 +2899,8 @@ export default function Home() {
               Export
 
             </button>
+
+            </div>
 
           </div>
 
@@ -2719,13 +2961,36 @@ export default function Home() {
 
             </select>
 
-            {(search || selectedCategory !== 'ALL' || selectedBrand !== 'ALL') && (
+            {salesSources.length > 0 && (
+
+              <select
+                value={listingFilter}
+                onChange={(e) => setListingFilter(e.target.value)}
+                className="border border-zinc-300 bg-white focus:ring-4 focus:ring-indigo-100 focus:border-indigo-500 outline-none rounded-xl px-4 py-2.5 text-sm min-w-[180px] font-medium text-zinc-700"
+              >
+
+                <option value="">All Listings</option>
+
+                {salesSources.map((s) => (
+                  <option key={`missing-${s.id}`} value={`missing:${s.id}`}>Not listed on {s.name}</option>
+                ))}
+
+                {salesSources.map((s) => (
+                  <option key={`listed-${s.id}`} value={`listed:${s.id}`}>Listed on {s.name}</option>
+                ))}
+
+              </select>
+
+            )}
+
+            {(search || selectedCategory !== 'ALL' || selectedBrand !== 'ALL' || listingFilter) && (
 
               <button
                 onClick={() => {
                   setSearch('')
                   setSelectedCategory('ALL')
                   setSelectedBrand('ALL')
+                  setListingFilter('')
                 }}
                 className="bg-white border border-zinc-300 text-zinc-700 px-4 py-2.5 rounded-xl text-sm font-semibold hover:bg-zinc-50"
               >
@@ -2829,6 +3094,47 @@ export default function Home() {
 
                           </span>
 
+                          {salesSources.map((s) => {
+
+                            const listedCount = group.variants.filter(
+                              (v: any) => listings.has(`${v.id}:${s.id}`)
+                            ).length
+
+                            const total = group.variants.length
+
+                            const tone =
+                              listedCount === total
+                                ? 'bg-emerald-100 text-emerald-700 border-emerald-200'
+                                : listedCount > 0
+                                  ? 'bg-amber-100 text-amber-700 border-amber-200'
+                                  : 'bg-white text-zinc-400 border-zinc-200 border-dashed'
+
+                            return (
+
+                              <button
+                                key={s.id}
+                                type="button"
+                                disabled={isViewer}
+                                onClick={(e) => {
+                                  e.stopPropagation()
+                                  toggleGroupListing(group, s.id)
+                                }}
+                                title={
+                                  isViewer
+                                    ? `${s.name}: ${listedCount}/${total} listed`
+                                    : `${s.name}: ${listedCount}/${total} listed — click to mark all shades ${listedCount === total ? 'not listed' : 'listed'}`
+                                }
+                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold border ${tone} ${isViewer ? 'cursor-default' : 'hover:brightness-95'}`}
+                              >
+
+                                {listedCount === total ? '✓' : ''} {s.name} {listedCount}/{total}
+
+                              </button>
+
+                            )
+
+                          })}
+
                         </div>
 
                       </div>
@@ -2911,6 +3217,39 @@ export default function Home() {
                                     {product.weight || '—'}
                                   </p>
 
+                                  {salesSources.length > 0 && (
+
+                                    <div className="flex flex-wrap gap-1 mt-1.5">
+
+                                      {salesSources.map((s) => {
+
+                                        const isListed = listings.has(`${product.id}:${s.id}`)
+
+                                        return (
+
+                                          <button
+                                            key={s.id}
+                                            type="button"
+                                            disabled={isViewer}
+                                            onClick={() => toggleListing(product.id, s.id)}
+                                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold border ${isListed
+                                              ? 'bg-emerald-100 text-emerald-700 border-emerald-200'
+                                              : 'bg-white text-zinc-400 border-zinc-200 border-dashed'
+                                              }`}
+                                          >
+
+                                            {isListed ? '✓' : '○'} {s.name}
+
+                                          </button>
+
+                                        )
+
+                                      })}
+
+                                    </div>
+
+                                  )}
+
                                 </div>
 
                                 <span
@@ -2989,6 +3328,9 @@ export default function Home() {
                               <th className="py-2.5 px-5 text-xs font-semibold text-indigo-900/70 uppercase tracking-wide text-right">MRP</th>
                               <th className="py-2.5 px-5 text-xs font-semibold text-indigo-900/70 uppercase tracking-wide text-right">Stock</th>
                               <th className="py-2.5 px-5 text-xs font-semibold text-indigo-900/70 uppercase tracking-wide text-right">Value</th>
+                              {salesSources.length > 0 && (
+                                <th className="py-2.5 px-5 text-xs font-semibold text-indigo-900/70 uppercase tracking-wide">Listed On</th>
+                              )}
                               {!isViewer && (
                                 <th className="py-2.5 px-5 text-xs font-semibold text-indigo-900/70 uppercase tracking-wide text-right">Actions</th>
                               )}
@@ -3038,6 +3380,44 @@ export default function Home() {
                                     Rs. {(Number(product.cost_price || 0) * Number(product.current_stock || 0)).toLocaleString('en-IN')}
 
                                   </td>
+
+                                  {salesSources.length > 0 && (
+
+                                    <td className="py-2.5 px-5">
+
+                                      <div className="flex flex-wrap gap-1.5">
+
+                                        {salesSources.map((s) => {
+
+                                          const isListed = listings.has(`${product.id}:${s.id}`)
+
+                                          return (
+
+                                            <button
+                                              key={s.id}
+                                              type="button"
+                                              disabled={isViewer}
+                                              onClick={() => toggleListing(product.id, s.id)}
+                                              title={isListed ? `Listed on ${s.name}` : `Not listed on ${s.name}`}
+                                              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold border transition-colors ${isListed
+                                                ? 'bg-emerald-100 text-emerald-700 border-emerald-200'
+                                                : 'bg-white text-zinc-400 border-zinc-200 border-dashed'
+                                                } ${isViewer ? 'cursor-default' : isListed ? 'hover:bg-emerald-200' : 'hover:border-zinc-400 hover:text-zinc-600'}`}
+                                            >
+
+                                              {isListed ? '✓' : '○'} {s.name}
+
+                                            </button>
+
+                                          )
+
+                                        })}
+
+                                      </div>
+
+                                    </td>
+
+                                  )}
 
                                   {!isViewer && (
                                   <td className="py-2.5 px-5">
@@ -3802,6 +4182,119 @@ export default function Home() {
             >
 
               Done
+
+            </button>
+
+          </div>
+
+        </div>
+
+      )}
+
+      {showSalesSourcesModal && (
+
+        <div
+          className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4"
+          onClick={() => setShowSalesSourcesModal(false)}
+        >
+
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-[28px] p-6 shadow-2xl border border-zinc-200 w-full max-w-md"
+          >
+
+            <h2 className="text-2xl font-bold text-zinc-900 mb-1">
+
+              Sales Sources
+
+            </h2>
+
+            <p className="text-sm text-zinc-500 mb-5">
+
+              Add the places you sell (Website, Daraz...). Then tick each product as listed or not from the inventory list.
+
+            </p>
+
+            <div className="flex gap-2 mb-4">
+
+              <input
+                value={newSalesSourceName}
+                onChange={(e) => setNewSalesSourceName(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') addSalesSource()
+                }}
+                placeholder="e.g. Website, Daraz"
+                autoFocus
+                className="flex-1 border border-zinc-300 rounded-xl px-4 py-2.5"
+              />
+
+              <button
+                onClick={addSalesSource}
+                disabled={savingSalesSource}
+                className="bg-zinc-900 hover:bg-zinc-800 transition-colors text-white px-5 py-2.5 rounded-xl text-sm font-bold disabled:opacity-50"
+              >
+
+                {savingSalesSource ? 'Adding...' : 'Add'}
+
+              </button>
+
+            </div>
+
+            {salesSources.length === 0 ? (
+
+              <p className="text-sm text-zinc-400 py-2">No sales sources yet.</p>
+
+            ) : (
+
+              <ul className="divide-y divide-zinc-100 border border-zinc-200 rounded-xl overflow-hidden">
+
+                {salesSources.map((s) => {
+
+                  const listedCount = products.filter(
+                    (p) => listings.has(`${p.id}:${s.id}`)
+                  ).length
+
+                  return (
+
+                    <li key={s.id} className="flex items-center justify-between gap-3 px-4 py-3">
+
+                      <div className="min-w-0">
+
+                        <p className="font-semibold text-zinc-900 truncate">{s.name}</p>
+
+                        <p className="text-xs text-zinc-400">
+
+                          {listedCount} of {products.length} products listed
+
+                        </p>
+
+                      </div>
+
+                      <button
+                        onClick={() => deleteSalesSource(s)}
+                        className="text-xs font-semibold text-red-600 hover:text-red-800 flex-shrink-0"
+                      >
+
+                        Delete
+
+                      </button>
+
+                    </li>
+
+                  )
+
+                })}
+
+              </ul>
+
+            )}
+
+            <button
+              onClick={() => setShowSalesSourcesModal(false)}
+              className="w-full mt-5 bg-gray-200 hover:bg-gray-300 transition-colors py-3 rounded-xl font-bold"
+            >
+
+              Close
 
             </button>
 
