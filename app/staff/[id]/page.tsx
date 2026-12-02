@@ -49,6 +49,15 @@ export default function StaffLedgerPage() {
 
   const [expandedMonth, setExpandedMonth] = useState<string | null>(null)
 
+  const [editingRecord, setEditingRecord] = useState<any>(null)
+  const [editMonth, setEditMonth] = useState('')
+  const [editAmount, setEditAmount] = useState('')
+  const [editPaidDate, setEditPaidDate] = useState('')
+  const [editNote, setEditNote] = useState('')
+  const [editSourceId, setEditSourceId] = useState('')
+  const [editSaving, setEditSaving] = useState(false)
+  const [deletingRecord, setDeletingRecord] = useState<any>(null)
+
   useEffect(() => {
 
     async function init() {
@@ -190,6 +199,85 @@ export default function StaffLedgerPage() {
 
     setSalaryPaidDate('')
     setSalaryNote('')
+    await load()
+
+  }
+
+  function openEdit(r: any) {
+
+    setEditingRecord(r)
+    setEditMonth(r.month || currentMonth())
+    setEditAmount(String(r.amount ?? ''))
+    setEditPaidDate(r.paid_date || '')
+    setEditNote(r.note || '')
+    setEditSourceId(r.source_id || '')
+
+  }
+
+  async function saveEdit() {
+
+    const amount = Number(editAmount)
+
+    if (!editingRecord) return
+
+    if (!amount || amount <= 0) {
+
+      alert('Enter a valid amount')
+      return
+
+    }
+
+    if (!editMonth) {
+
+      alert('Pick a month')
+      return
+
+    }
+
+    setEditSaving(true)
+
+    const { error } = await supabase
+      .from('staff_salary')
+      .update({
+        month: editMonth,
+        amount,
+        paid_date: editPaidDate || editingRecord.paid_date,
+        note: editNote.trim() || null,
+        source_id: editSourceId || null,
+      })
+      .eq('id', editingRecord.id)
+
+    setEditSaving(false)
+
+    if (error) {
+
+      alert('Failed to update salary record: ' + error.message)
+      return
+
+    }
+
+    setEditingRecord(null)
+    await load()
+
+  }
+
+  async function confirmDelete() {
+
+    if (!deletingRecord) return
+
+    const id = deletingRecord.id
+
+    setDeletingRecord(null)
+
+    const { error } = await supabase.from('staff_salary').delete().eq('id', id)
+
+    if (error) {
+
+      alert('Failed to delete salary record: ' + error.message)
+      return
+
+    }
+
     await load()
 
   }
@@ -474,6 +562,9 @@ export default function StaffLedgerPage() {
                               <th className="py-2.5 px-5 text-xs font-medium text-zinc-500">Note</th>
                               <th className="py-2.5 px-5 text-xs font-medium text-zinc-500">Source</th>
                               <th className="py-2.5 px-5 text-xs font-medium text-zinc-500 text-right">Amount</th>
+                              {!isViewer && (
+                                <th className="py-2.5 px-5 text-xs font-medium text-zinc-500 text-right">Actions</th>
+                              )}
 
                             </tr>
 
@@ -493,6 +584,47 @@ export default function StaffLedgerPage() {
                                 <td className="py-2.5 px-5 text-right tabular-nums font-semibold text-zinc-900">
                                   Rs. {Number(r.amount).toLocaleString('en-IN')}
                                 </td>
+
+                                {!isViewer && (
+
+                                  <td className="py-2.5 px-5 text-right">
+
+                                    <div className="flex gap-2 justify-end">
+
+                                      <button
+                                        onClick={() => openEdit(r)}
+                                        title="Edit"
+                                        className="w-8 h-8 flex items-center justify-center rounded-lg border border-zinc-200 text-zinc-600 hover:bg-blue-50 hover:border-blue-200 hover:text-blue-600 transition-colors"
+                                      >
+
+                                        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" className="w-4 h-4">
+                                          <path d="M12 20h9" />
+                                          <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" />
+                                        </svg>
+
+                                      </button>
+
+                                      <button
+                                        onClick={() => setDeletingRecord(r)}
+                                        title="Delete"
+                                        className="w-8 h-8 flex items-center justify-center rounded-lg border border-zinc-200 text-zinc-600 hover:bg-red-50 hover:border-red-200 hover:text-red-600 transition-colors"
+                                      >
+
+                                        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" className="w-4 h-4">
+                                          <path d="M3 6h18" />
+                                          <path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+                                          <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
+                                          <path d="M10 11v6" />
+                                          <path d="M14 11v6" />
+                                        </svg>
+
+                                      </button>
+
+                                    </div>
+
+                                  </td>
+
+                                )}
 
                               </tr>
 
@@ -519,6 +651,117 @@ export default function StaffLedgerPage() {
         </div>
 
       </div>
+
+      {editingRecord && (
+
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
+
+          <div className="bg-white rounded-[28px] shadow-2xl border border-zinc-200 w-full max-w-md p-6 space-y-4">
+
+            <h3 className="font-bold text-xl text-zinc-900">Edit Salary Record</h3>
+
+            <div>
+
+              <label className="text-xs font-medium text-zinc-500 mb-1.5 block">Month</label>
+              <MonthPicker value={editMonth} onChange={setEditMonth} />
+
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+
+              <div>
+
+                <label className="text-xs font-medium text-zinc-500 mb-1.5 block">Amount</label>
+
+                <input
+                  type="number"
+                  value={editAmount}
+                  onChange={(e) => setEditAmount(e.target.value)}
+                  className="w-full border border-zinc-300 rounded-xl px-4 py-2.5"
+                />
+
+              </div>
+
+              <div>
+
+                <label className="text-xs font-medium text-zinc-500 mb-1.5 block">Paid Date</label>
+
+                <input
+                  type="date"
+                  value={editPaidDate}
+                  onChange={(e) => setEditPaidDate(e.target.value)}
+                  className="w-full border border-zinc-300 rounded-xl px-4 py-2.5"
+                />
+
+              </div>
+
+            </div>
+
+            <div>
+
+              <label className="text-xs font-medium text-zinc-500 mb-1.5 block">Note</label>
+
+              <input
+                value={editNote}
+                onChange={(e) => setEditNote(e.target.value)}
+                placeholder="Note (optional)"
+                className="w-full border border-zinc-300 rounded-xl px-4 py-2.5"
+              />
+
+            </div>
+
+            <div>
+
+              <label className="text-xs font-medium text-zinc-500 mb-1.5 block">Source</label>
+
+              <SourceSelect
+                sources={sources}
+                value={editSourceId}
+                onChange={setEditSourceId}
+                onSourceAdded={(s) => setSources((prev) => [...prev, s])}
+                className="w-full border border-zinc-300 rounded-xl px-4 py-2.5"
+              />
+
+            </div>
+
+            <div className="flex gap-3 pt-2">
+
+              <button
+                onClick={saveEdit}
+                disabled={editSaving}
+                className="flex-1 bg-zinc-900 text-white py-3 rounded-xl font-bold disabled:opacity-50"
+              >
+
+                {editSaving ? 'Saving...' : 'Update'}
+
+              </button>
+
+              <button
+                onClick={() => setEditingRecord(null)}
+                disabled={editSaving}
+                className="flex-1 bg-gray-200 py-3 rounded-xl font-bold"
+              >
+
+                Cancel
+
+              </button>
+
+            </div>
+
+          </div>
+
+        </div>
+
+      )}
+
+      <ConfirmDialog
+        open={!!deletingRecord}
+        title="Delete Salary Record?"
+        message={`Delete the Rs. ${Number(deletingRecord?.amount || 0).toLocaleString('en-IN')} salary record paid on ${deletingRecord?.paid_date || ''}? This cannot be undone.`}
+        confirmLabel="Yes, Delete"
+        onConfirm={confirmDelete}
+        onCancel={() => setDeletingRecord(null)}
+      />
 
       <ConfirmDialog
         open={confirmNewRate}
