@@ -45,15 +45,31 @@ export default function DailySalesPage() {
     const { data: productsData } =
       await supabase.from('products').select('*')
 
-    const { data: txnData } =
-      await supabase
-        .from('stock_transactions')
-        .select('*')
-        .eq('transaction_type', 'SELL')
-        .order('created_at', { ascending: false })
+    // Supabase returns at most 1000 rows per request, so page through all sales.
+    const pageSize = 1000
+    const txnData: any[] = []
+
+    for (let from = 0; ; from += pageSize) {
+
+      const { data, error } =
+        await supabase
+          .from('stock_transactions')
+          .select('*')
+          .eq('transaction_type', 'SELL')
+          .order('created_at', { ascending: false })
+          .order('id', { ascending: false })
+          .range(from, from + pageSize - 1)
+
+      if (error || !data) break
+
+      txnData.push(...data)
+
+      if (data.length < pageSize) break
+
+    }
 
     setProducts(productsData || [])
-    setSalesTxns(txnData || [])
+    setSalesTxns(txnData)
     setLoading(false)
 
   }
