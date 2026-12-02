@@ -3327,7 +3327,6 @@ export default function Home() {
                               <th className="py-2.5 px-5 text-xs font-semibold text-indigo-900/70 uppercase tracking-wide text-right">Cost</th>
                               <th className="py-2.5 px-5 text-xs font-semibold text-indigo-900/70 uppercase tracking-wide text-right">MRP</th>
                               <th className="py-2.5 px-5 text-xs font-semibold text-indigo-900/70 uppercase tracking-wide text-right">Stock</th>
-                              <th className="py-2.5 px-5 text-xs font-semibold text-indigo-900/70 uppercase tracking-wide text-right">Value</th>
                               {salesSources.length > 0 && (
                                 <th className="py-2.5 px-5 text-xs font-semibold text-indigo-900/70 uppercase tracking-wide">Listed On</th>
                               )}
@@ -3372,12 +3371,6 @@ export default function Home() {
                                       {product.current_stock}
 
                                     </span>
-
-                                  </td>
-
-                                  <td className="py-2.5 px-5 font-bold text-emerald-700 text-right tabular-nums">
-
-                                    Rs. {(Number(product.cost_price || 0) * Number(product.current_stock || 0)).toLocaleString('en-IN')}
 
                                   </td>
 
